@@ -734,7 +734,6 @@ function toggleFullscreen() {
     el.playerWrap.requestFullscreen?.().catch(() => showToast('Fullscreen is not available in this browser.'));
   }
 }
-}
 
 function restartFromStart() {
   const p = state.player;
