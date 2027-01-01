@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-VERSION="1.1.1"
+VERSION="1.2.0"
 SDK="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"
 BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-$SDK/build-tools/36.0.0}"
 PLATFORM="${ANDROID_COMPILE_SDK:-$SDK/platforms/android-36}"

@@ -6,10 +6,11 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('child_process');
 
 const APP_NAME = 'Streamly';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const RUN_DIR = path.join(ROOT, 'run');
@@ -327,13 +328,14 @@ function sendText(res, status, text, extraHeaders) {
   res.end(text);
 }
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, extraHeaders) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
     'cache-control': 'no-store',
-    'access-control-allow-origin': '*'
+    'access-control-allow-origin': '*',
+    ...(extraHeaders || {})
   });
   res.end(body);
 }
@@ -387,6 +389,43 @@ function parsePostHtml(html) {
   return out;
 }
 
+async function probeMp4Duration(video) {
+  if (!video.mp4Url) return null;
+  const tmp = path.join(os.tmpdir(), `streamly-mp4-${process.pid}-${Date.now()}.mp4`);
+  try {
+    const up = await openUpstream(video.mp4Url, { headers: { Range: 'bytes=0-8388607' }, timeoutMs: 20000 });
+    if (up.res.statusCode !== 200 && up.res.statusCode !== 206) return null;
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of up.res) {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size >= 8388608) {
+        up.res.destroy();
+        break;
+      }
+    }
+    fs.writeFileSync(tmp, Buffer.concat(chunks));
+    const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', tmp], { timeout: 10000, encoding: 'utf8' });
+    const duration = Number(out.trim());
+    return Number.isFinite(duration) ? duration : null;
+  } catch (err) {
+    log('warn', `MP4 probe failed for ${video.key}: ${err.message}`);
+    return null;
+  } finally {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
+async function ensureMp4Metadata(video) {
+  if (!video.mp4Url) return video;
+  if (video.mp4Reliable !== undefined) return video;
+  video.mp4Duration = await probeMp4Duration(video);
+  video.mp4Reliable = Boolean(video.mp4Duration && video.mp4Duration >= 60);
+  scheduleSave();
+  return video;
+}
+
 async function resolveVideo(video, { force = false } = {}) {
   const nowSec = Date.now() / 1000;
   const ready =
@@ -421,6 +460,10 @@ async function resolveVideo(video, { force = false } = {}) {
         video.expiresAt = expiryOf(parsed.mp4Url);
       }
       if (parsed.mp4Url) video.mp4Url = parsed.mp4Url;
+      if (parsed.mp4Url) {
+        video.mp4Duration = await probeMp4Duration(video);
+        video.mp4Reliable = Boolean(video.mp4Duration && video.mp4Duration >= 60);
+      }
 
       video.resolvedAt = Date.now();
       video.lastResolveError = null;
@@ -1182,6 +1225,8 @@ function videoStatus(video) {
     mp4: video.mp4Url ? `/file/${video.key}` : null,
     formats: video.hlsUrl ? ['HLS'] : [],
     mp4Available: Boolean(video.mp4Url),
+    mp4Duration: Number.isFinite(video.mp4Duration) ? Math.round(video.mp4Duration) : null,
+    mp4Reliable: video.mp4Reliable === true,
     linkExpiresAt: video.expiresAt ? new Date(video.expiresAt * 1000).toISOString() : null,
     sourceResolvedAt: video.resolvedAt ? new Date(video.resolvedAt).toISOString() : null,
     lastResolveError: video.lastResolveError,
@@ -1272,6 +1317,124 @@ async function readRequestBody(req, limit = 16384) {
   });
 }
 
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+const SESSION_COOKIE = 'streamly_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let authData = { users: [], sessions: {} };
+let authLoaded = false;
+
+function loadAuth() {
+  if (authLoaded) return;
+  authLoaded = true;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    authData = {
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {}
+    };
+  } catch {
+    authData = { users: [], sessions: {} };
+  }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function saveAuth() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${AUTH_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(authData));
+  fs.renameSync(tmp, AUTH_FILE);
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function parseCookie(req, name) {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return null;
+}
+
+function isHttps(req) {
+  return req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket.encrypted);
+}
+
+function sessionCookie(token, req, maxAgeMs) {
+  const maxAge = Math.floor((maxAgeMs || SESSION_TTL_MS) / 1000);
+  const parts = [`${SESSION_COOKIE}=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', `Max-Age=${maxAge}`];
+  if (isHttps(req)) parts.push('Secure');
+  return parts.join('; ');
+}
+
+const CLEAR_COOKIE = `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+
+function createSession(usernameLower) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  authData.sessions[hashToken(token)] = { usernameLower, expires: Date.now() + SESSION_TTL_MS };
+  saveAuth();
+  return token;
+}
+
+function getSessionUsername(req) {
+  const token = parseCookie(req, SESSION_COOKIE);
+  if (!token) return null;
+  const hash = hashToken(token);
+  const session = authData.sessions[hash];
+  if (!session) return null;
+  if (session.expires < Date.now()) {
+    delete authData.sessions[hash];
+    saveAuth();
+    return null;
+  }
+  const user = authData.users.find((entry) => entry.usernameLower === session.usernameLower);
+  return user ? user.username : null;
+}
+
+function requireUser(req, res) {
+  const username = getSessionUsername(req);
+  if (!username) {
+    sendJson(res, 401, { ok: false, error: 'Sign in to continue' });
+    return null;
+  }
+  return username;
+}
+
+function passwordMatches(password, salt, hash) {
+  const candidate = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(hash, 'hex');
+  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
+
+async function readJsonBody(req) {
+  try {
+    const raw = await readRequestBody(req);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function validateCredentials(payload) {
+  const username = String(payload && payload.username ? payload.username : '').trim();
+  const password = String(payload && payload.password ? payload.password : '');
+  const confirm = String(payload && payload.confirm ? payload.confirm : '');
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
+    return { error: 'Username must be 3-32 characters using letters, numbers, or underscores.' };
+  }
+  if (password.length < 8 || password.length > 128) {
+    return { error: 'Password must be between 8 and 128 characters.' };
+  }
+  if (confirm !== password) {
+    return { error: 'Passwords do not match.' };
+  }
+  return { username, password, lower: username.toLowerCase() };
+}
+
 async function handleApi(req, res, pathname) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -1283,17 +1446,74 @@ async function handleApi(req, res, pathname) {
     return;
   }
 
+  if (pathname === '/api/auth/me' && req.method === 'GET') {
+    const username = getSessionUsername(req);
+    if (!username) {
+      sendJson(res, 401, { ok: false, error: 'Sign in to continue' });
+      return;
+    }
+    sendJson(res, 200, { ok: true, user: { username } });
+    return;
+  }
+
+  if (pathname === '/api/auth/signup' && req.method === 'POST') {
+    const payload = await readJsonBody(req);
+    const valid = validateCredentials(payload);
+    if (valid.error) {
+      sendJson(res, 400, { ok: false, error: valid.error });
+      return;
+    }
+    if (authData.users.some((entry) => entry.usernameLower === valid.lower)) {
+      sendJson(res, 409, { ok: false, error: 'That username is already taken.' });
+      return;
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(valid.password, salt, 64).toString('hex');
+    authData.users.push({ username: valid.username, usernameLower: valid.lower, salt, hash, createdAt: Date.now() });
+    const token = createSession(valid.lower);
+    sendJson(res, 200, { ok: true, user: { username: valid.username } }, { 'set-cookie': sessionCookie(token, req) });
+    return;
+  }
+
+  if (pathname === '/api/auth/login' && req.method === 'POST') {
+    const payload = await readJsonBody(req);
+    const username = String(payload && payload.username ? payload.username : '').trim();
+    const password = String(payload && payload.password ? payload.password : '');
+    const lower = username.toLowerCase();
+    const entry = authData.users.find((user) => user.usernameLower === lower);
+    if (!entry || !passwordMatches(password, entry.salt, entry.hash)) {
+      sendJson(res, 401, { ok: false, error: 'Invalid username or password.' });
+      return;
+    }
+    const token = createSession(lower);
+    sendJson(res, 200, { ok: true, user: { username: entry.username } }, { 'set-cookie': sessionCookie(token, req) });
+    return;
+  }
+
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    const token = parseCookie(req, SESSION_COOKIE);
+    if (token) {
+      delete authData.sessions[hashToken(token)];
+      saveAuth();
+    }
+    sendJson(res, 200, { ok: true }, { 'set-cookie': CLEAR_COOKIE });
+    return;
+  }
+
   if (pathname === '/api/status' && req.method === 'GET') {
+    if (!requireUser(req, res)) return;
     sendJson(res, 200, buildStatus());
     return;
   }
 
   if (pathname === '/api/library' && req.method === 'GET') {
+    if (!requireUser(req, res)) return;
     sendJson(res, 200, buildLibrary());
     return;
   }
 
   if (pathname === '/api/logs' && req.method === 'GET') {
+    if (!requireUser(req, res)) return;
     const u = new URL(req.url, 'http://localhost');
     const limit = Math.min(500, Math.max(1, Number(u.searchParams.get('limit') || 100)));
     const level = u.searchParams.get('level');
@@ -1304,6 +1524,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/refresh' && req.method === 'POST') {
+    if (!requireUser(req, res)) return;
     await refreshChannels({ force: true, resolve: true });
     log('info', 'Library refreshed on request');
     sendJson(res, 200, buildLibrary());
@@ -1312,11 +1533,13 @@ async function handleApi(req, res, pathname) {
 
   const videoMatch = pathname.match(/^\/api\/video\/([^/]+)$/);
   if (videoMatch && req.method === 'GET') {
+    if (!requireUser(req, res)) return;
     const video = videos.get(decodeURIComponent(videoMatch[1]));
     if (!video) {
       sendJson(res, 404, { ok: false, error: 'Unknown video' });
       return;
     }
+    await ensureMp4Metadata(video);
     await resolveVideo(video);
     sendJson(res, 200, videoStatus(video));
     return;
@@ -1521,6 +1744,10 @@ async function requestHandler(req, res) {
         sendText(res, 405, 'Method not allowed');
         return;
       }
+      if (!getSessionUsername(req)) {
+        sendText(res, 401, 'Unauthorized');
+        return;
+      }
       const keyEnd = pathname.indexOf('/', 5);
       const key = keyEnd === -1 ? pathname.slice(5) : pathname.slice(5, keyEnd);
       const video = videos.get(key);
@@ -1539,6 +1766,10 @@ async function requestHandler(req, res) {
         sendText(res, 405, 'Method not allowed');
         return;
       }
+      if (!getSessionUsername(req)) {
+        sendText(res, 401, 'Unauthorized');
+        return;
+      }
       const key = pathname.slice('/file/'.length).split('/')[0];
       const video = videos.get(key);
       if (!video) {
@@ -1552,6 +1783,10 @@ async function requestHandler(req, res) {
     if (pathname.startsWith('/thumb/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         sendText(res, 405, 'Method not allowed');
+        return;
+      }
+      if (!getSessionUsername(req)) {
+        sendText(res, 401, 'Unauthorized');
         return;
       }
       const key = pathname.slice('/thumb/'.length).split('/')[0];
@@ -1673,6 +1908,7 @@ function updateLanTracking() {
 
 async function startServer(portArg) {
   loadLibrary();
+  loadAuth();
   stats = { bytesSent: 0, hlsRequests: 0, errors: 0, startedAt: Date.now() };
   recentRequests.length = 0;
   if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });

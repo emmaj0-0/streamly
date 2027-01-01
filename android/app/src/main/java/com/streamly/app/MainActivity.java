@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
     private TextView errorUrlText;
     private String serverUrl = "";
     private boolean nativeFullscreen = false;
+    private static final String DEFAULT_SERVER_URL = "http://192.168.0.113:8080";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,29 +44,11 @@ public class MainActivity extends Activity {
 
         configureWebView();
 
-        findViewById(R.id.serverBtn).setOnClickListener(v -> showServerDialog());
-        findViewById(R.id.retryBtn).setOnClickListener(v -> {
-            if (serverUrl.isEmpty()) showSetup();
-            else webView.loadUrl(serverUrl);
-        });
-        findViewById(R.id.changeBtn).setOnClickListener(v -> showServerDialog());
-        findViewById(R.id.setupContinue).setOnClickListener(v -> {
-            String normalized = normalizeUrl(urlInput.getText().toString());
-            if (normalized == null) {
-                Toast.makeText(this, "Enter a valid server URL", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            saveAndLoad(normalized);
-        });
+        findViewById(R.id.retryBtn).setOnClickListener(v -> webView.loadUrl(DEFAULT_SERVER_URL));
 
-        String saved = getSharedPreferences("streamly", MODE_PRIVATE).getString("server_url", "");
-        if (saved.isEmpty()) {
-            showSetup();
-        } else {
-            serverUrl = saved;
-            showWeb();
-            webView.loadUrl(serverUrl);
-        }
+        serverUrl = DEFAULT_SERVER_URL;
+        showWeb();
+        webView.loadUrl(serverUrl);
     }
 
     private void configureWebView() {

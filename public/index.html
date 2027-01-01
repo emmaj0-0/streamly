@@ -42,18 +42,29 @@
       </button>
 
       <div class="topbar-actions">
-        <button id="refreshBtn" class="btn ghost" type="button">
-          <svg class="icon"><use href="#i-refresh"/></svg>
-          <span>Refresh</span>
-        </button>
-        <button id="serverBtn" class="btn ghost" type="button">
-          <svg class="icon"><use href="#i-server"/></svg>
-          <span class="server-label">Server</span>
-        </button>
+        <button id="logoutBtn" class="btn ghost hidden" type="button">Logout</button>
       </div>
     </header>
 
     <main id="view">
+      <section id="authView" class="view auth-view hidden" aria-labelledby="authTitle">
+        <div class="auth-card">
+          <h1 id="authTitle">Create your account</h1>
+          <p id="authSubtitle" class="muted">Choose a username and password to start watching.</p>
+          <form id="authForm" novalidate>
+            <label for="authUsername">Username</label>
+            <input id="authUsername" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+            <label for="authPassword">Password</label>
+            <input id="authPassword" name="password" type="password" autocomplete="new-password" minlength="8" required>
+            <label id="authConfirmLabel" for="authConfirm">Confirm password</label>
+            <input id="authConfirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required>
+            <p id="authError" class="auth-error hidden" role="alert"></p>
+            <button id="authSubmit" class="btn primary" type="submit">Create account</button>
+          </form>
+          <p class="auth-switch">Already have an account? <button id="authToggle" class="link-btn" type="button">Log in</button></p>
+        </div>
+      </section>
+
       <section id="homeView" class="view">
         <div id="hero" class="hero"></div>
 
@@ -182,8 +193,7 @@
         <div id="moreGrid" class="video-grid"></div>
         <div id="moreEmpty" class="empty-state hidden">
           <h2>No videos found</h2>
-          <p class="muted">Try a different search or refresh the library.</p>
-          <button id="moreRefreshBtn" class="btn primary" type="button">Refresh library</button>
+          <p class="muted">Try a different search. New videos are added automatically.</p>
         </div>
       </section>
     </main>
@@ -194,18 +204,7 @@
     </div>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-
-    <div id="modalBackdrop" class="backdrop hidden"></div>
-    <aside id="serverModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="serverTitle">
-      <div class="modal-head">
-        <h2 id="serverTitle">Server</h2>
-        <button id="closeModal" class="icon-btn" type="button" aria-label="Close">
-          <svg class="icon"><use href="#i-close"/></svg>
-        </button>
-      </div>
-      <div id="serverContent" class="modal-body"></div>
-    </aside>
-  </div>
+    </div>
 
   <script src="/vendor/hls.min.js"></script>
   <script src="/app.js"></script>

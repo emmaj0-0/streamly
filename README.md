@@ -44,7 +44,7 @@ The web UI is a static SPA in `public/`. The Android app is a thin WebView clien
 
 2. Open the LAN URL in a browser, for example `http://192.168.0.113:8080`.
 
-3. For the phone app, install the APK (from the GitHub Release or by building it), open it, and enter the server URL, for example `http://192.168.0.113:8080`. Keep the server running and both devices on the same Wi-Fi/LAN.
+3. For the phone app, install the APK (from the GitHub Release or by building it) and open it. It loads the server URL configured at build time and shows the account page; no URL entry is needed. For remote users, host the server at a public HTTPS URL and set that URL as the APK default. Create an account (username, password, confirm password) and the app opens the library.
 
 The first start may need a moment to fetch the creator pages and resolve the latest videos. After that, the cache makes startup fast and new videos appear automatically.
 
@@ -67,7 +67,7 @@ To add or change a creator, edit the `CHANNELS` array near the top of `server.js
 }
 ```
 
-The parser expects the Pawchive creator post page with post cards containing `data-id`, a title header, a thumbnail image, and a timestamp. Restart the server or press **Refresh** in the app, then wait for the new posts to resolve. Tuning constants at the top of `server.js`:
+The parser expects the Pawchive creator post page with post cards containing `data-id`, a title header, a thumbnail image, and a timestamp. The server refreshes creator pages automatically; no manual refresh is needed. Wait for the new posts to resolve. Tuning constants at the top of `server.js`:
 
 - `CHANNEL_POLL_MINUTES` (default `1`) — how often creator pages are checked.
 - `RESOLVE_PER_CHANNEL` (default `24`) — how many unresolved/expired posts per channel are resolved per refresh.
@@ -79,10 +79,10 @@ The runtime cache is `data/library.json` (gitignored). Delete it to rebuild from
 
 - **Home**: featured video, continue watching, and creator rows. Tapping a card opens the watch page.
 - **Continue watching**: positions are stored per browser/device. The watch page resumes and offers **Start over**.
-- **More**: search titles/channels/filenames and filter by creator. Use **Refresh library** to force a creator/link refresh.
-- **Server** button: shows the current URL, LAN URL, counts, clients/streams, uptime, errors, and creators. It can refresh the library and copy URLs.
-- **Playback**: HLS is used when available; MP4 is the fallback. The toolbar sits below the video and includes play/pause, ±10-second skip, seek/time, quality, speed, MP4 fallback, up-next, and fullscreen. Positions are saved immediately on seek/skip and every 2 seconds while playing. If autoplay is blocked by the browser/OS, tap the center play button or the control bar.
-- **Resume**: the app saves the position immediately on seek/skip and every 2 seconds while playing, plus on pause/backgrounding. Positions are local to the browser/app installing the web app; clearing site data resets them.
+- **Accounts**: create an account with a username, password, and confirmation, or log in. The server validates the details and starts a session; the library and playback require a session.
+- **More**: search titles/channels/filenames and filter by creator. The library updates automatically; there is no manual refresh button.
+- **Playback**: HLS is used when available; the MP4 fallback is used only when it is a full-length file. The toolbar sits below the video and includes play/pause, ±10-second skip, seek/time, quality, speed, up-next, and fullscreen. If HLS fails, the app reconnects/recovers HLS at the current position, then uses a full MP4 fallback if available. Positions are saved immediately on seek/skip and every 2 seconds while playing, and retries resume from the saved position. If autoplay is blocked, tap the center play button or the control bar.
+- **Resume**: the app saves the position immediately on seek/skip and every 2 seconds while playing, plus on pause/backgrounding. The MP4 fallback and retry keep the current session; clearing site data or uninstalling the app resets positions.
 
 ### Performance notes
 
@@ -96,8 +96,8 @@ The runtime cache is `data/library.json` (gitignored). Delete it to rebuild from
 
 - `GET /api/library` — channels, posts, thumbnails, playback paths, resolution/availability state.
 - `GET /api/video/<key>` — resolve one video (if needed) and return its status.
-- `POST /api/refresh` — force-refresh creator pages and resolve new/expired posts.
-- `GET /api/status` — server status, clients, streams, totals, channels, videos.
+- `GET /api/auth/me`, `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout` — account/session endpoints.
+- `GET /api/status` — server status, clients, streams, totals, channels, videos (requires a session).
 - `GET /api/logs` — recent log entries.
 - `/hls/<key>/master.m3u8` and segments, `/file/<key>`, `/thumb/<key>` — proxied playback assets.
 
@@ -112,7 +112,7 @@ cd android
 bash build.sh
 ```
 
-Output: `android/out/apk/streamly-1.1.1.apk`, signed.
+Output: `android/out/apk/streamly-1.2.0.apk`, signed.
 
 The build creates `android/release.keystore` if it does not exist (default password `streamly`). Back it up or supply your own:
 
@@ -124,7 +124,7 @@ KEY_PASS='your-password' \
 bash build.sh
 ```
 
-Keep the keystore private and use the same key for updates. The APK is a client: it needs the server URL, which you enter on first launch or change with the **Server** button.
+Keep the keystore private and use the same key for updates. The APK loads a default server URL set at build time (`MainActivity.DEFAULT_SERVER_URL`) and shows the account page on first launch; it no longer asks for a URL. Set that constant to the public HTTPS URL when deploying for mobile users.
 
 ## Public source and release
 
@@ -135,11 +135,11 @@ Keep the keystore private and use the same key for updates. The APK is a client:
 
 ## Troubleshooting
 
-- **APK/browser can't connect:** use the LAN URL (`http://<server-ip>:8080`), not `localhost`, unless the client is on the server device. Keep both on the same Wi-Fi/LAN, disable AP/client isolation, VPNs, and firewall rules that block local traffic. If the server IP changes, reserve it in the router or update the app/server URL.
+- **APK/browser can't connect:** the APK must reach the server URL configured at build time. For LAN testing use `http://<server-ip>:8080`; for remote users use a public HTTPS URL and set it as the APK default. Keep the server running, disable AP/client isolation/VPN/firewall blocks for LAN, and reserve the IP if it changes.
 - **HTTP/HTTPS:** the default server is HTTP. The APK allows cleartext traffic for LAN use; use HTTPS/reverse-proxy for internet exposure.
-- **Video won't play:** try **Retry** or **MP4**, check the server log, and confirm the creator post still has a video. CDN mirrors can be temporarily unavailable; failover handles most cases. If a post has no video, it is not playable.
-- **New video not appearing:** the server polls every minute by default; press **Refresh** or wait. Check the creator page/publish status and the server log.
-- **Resume lost:** positions are stored per browser/app; clearing site data or uninstalling the APK resets them.
+- **Video won't play:** tap **Retry**; the app recovers HLS at the saved position and uses a full MP4 fallback only when one is available. Check that the creator post still has a video; CDN mirrors can be temporarily unavailable and failover handles most cases. If a post has no video, it is not playable.
+- **New video not appearing:** the server polls every minute by default and updates automatically; wait, then check the creator page/publish status and the server log.
+- **Resume lost:** positions are stored per browser/app/account device; clearing site data or uninstalling the app resets them.
 - **Server stops:** use an always-on device for 24/7. Termux can be killed by Android; the supervisor restarts it only while Termux is alive. See `deploy/README.md` for keep-alive/boot options.
 
 ## License

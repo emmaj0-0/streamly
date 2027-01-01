@@ -44,16 +44,21 @@ const el = {
   searchInput: document.getElementById('searchInput'),
   channelFilters: document.getElementById('channelFilters'),
   moreUpdated: document.getElementById('moreUpdated'),
-  moreRefreshBtn: document.getElementById('moreRefreshBtn'),
-  refreshBtn: document.getElementById('refreshBtn'),
-  serverBtn: document.getElementById('serverBtn'),
   searchBtn: document.getElementById('searchBtn'),
   toast: document.getElementById('toast'),
-  modalBackdrop: document.getElementById('modalBackdrop'),
-  serverModal: document.getElementById('serverModal'),
-  closeModal: document.getElementById('closeModal'),
-  serverContent: document.getElementById('serverContent'),
   appLoading: document.getElementById('appLoading'),
+  authView: document.getElementById('authView'),
+  authForm: document.getElementById('authForm'),
+  authTitle: document.getElementById('authTitle'),
+  authSubtitle: document.getElementById('authSubtitle'),
+  authUsername: document.getElementById('authUsername'),
+  authPassword: document.getElementById('authPassword'),
+  authConfirm: document.getElementById('authConfirm'),
+  authConfirmLabel: document.getElementById('authConfirmLabel'),
+  authError: document.getElementById('authError'),
+  authSubmit: document.getElementById('authSubmit'),
+  authToggle: document.getElementById('authToggle'),
+  logoutBtn: document.getElementById('logoutBtn'),
   video: document.getElementById('video'),
   playerWrap: document.getElementById('playerWrap'),
   controls: document.getElementById('controls'),
@@ -84,6 +89,11 @@ const el = {
 
 const videoEl = el.video;
 let upNextKey = null;
+let currentUser = null;
+let appAuthed = false;
+let authMode = 'signup';
+let pollStarted = false;
+let pollInFlight = false;
 
 function readPositions() {
   try {
@@ -111,6 +121,7 @@ function createPlayerState() {
     hasPlayed: false,
     mp4Tried: false,
     retries: 0,
+    hlsRecovery: 0,
     idleTimer: null,
     saveTimer: null,
     levels: [],
@@ -200,7 +211,7 @@ function savePosition(key, time, duration, force = false) {
   if (!force && prev && Math.abs(prev.time - time) < 3 && Math.abs((prev.duration || 0) - (duration || 0)) < 5) return;
   state.positions[key] = {
     time: Math.floor(time),
-    duration: Math.floor(duration || 0),
+    duration: Math.floor(duration > 0 ? duration : (prev && prev.duration) || 0),
     updatedAt: Date.now()
   };
   writePositions();
@@ -215,8 +226,25 @@ function clearPosition(key) {
 
 function saveCurrentPosition() {
   const p = state.player;
-  if (!p.currentVideo || !p.currentVideo.key) return;
+  if (!p.currentVideo) return;
   savePosition(p.currentVideo.key, videoEl.currentTime, Number.isFinite(videoEl.duration) ? videoEl.duration : 0);
+}
+
+function playbackResumeTime(video) {
+  const current = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
+  if (current > 1) return current;
+  const saved = getPosition(video.key);
+  return saved && saved.time > 1 ? saved.time : 0;
+}
+
+function savePlaybackPosition(video) {
+  const time = playbackResumeTime(video);
+  if (time > 1) {
+    const prev = getPosition(video.key);
+    const duration = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : (prev && prev.duration) || 0;
+    savePosition(video.key, time, duration);
+  }
+  return time;
 }
 
 function signatureOf(library) {
@@ -231,9 +259,10 @@ async function apiLibrary() {
   return res.json();
 }
 
-async function apiRefresh() {
-  const res = await fetch('/api/refresh', { method: 'POST', cache: 'no-store' });
-  if (!res.ok) throw new Error('Refresh failed');
+async function apiMe() {
+  const res = await fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin' });
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error('Auth failed');
   return res.json();
 }
 
@@ -376,12 +405,13 @@ function populateQuality(levels) {
   if (select.disabled) select.value = '-1';
 }
 
-function startHls(video) {
+function startHls(video, startAt = null, recovery = false) {
   const p = state.player;
   p.mode = 'hls';
   p.retries = 0;
   p.mp4Tried = false;
-  el.mp4Btn.classList.toggle('hidden', !video.mp4);
+  p.hlsRecovery = recovery ? (p.hlsRecovery || 0) + 1 : 0;
+  el.mp4Btn.classList.toggle('hidden', !(video.mp4 && video.mp4Reliable === true));
   el.qualitySelect.innerHTML = '';
   el.qualitySelect.disabled = true;
   el.errorBox.classList.add('hidden');
@@ -389,12 +419,13 @@ function startHls(video) {
   el.playUse.setAttribute('href', '#i-play');
 
   if (!(window.Hls && Hls.isSupported())) {
-    if (video.mp4) startMp4(video);
-    else showError("This browser can't play HLS", 'Try a browser with HLS support or use the MP4 fallback if available.', Boolean(video.mp4));
+    if (video.mp4 && video.mp4Reliable === true) startMp4(video, startAt);
+    else showError("This browser can't play HLS", 'Try a browser with HLS support or check your connection.', false);
     return;
   }
 
   const saved = getPosition(video.key);
+  const start = startAt != null ? startAt : (saved && saved.time > 1 ? saved.time : 0);
   const hls = new Hls({
     maxBufferLength: 30,
     backBufferLength: 60,
@@ -416,7 +447,7 @@ function startHls(video) {
     p.ready = true;
     p.resumeApplied = true;
     hideSpinner();
-    hls.startLoad(saved && saved.time > 1 ? saved.time : 0);
+    hls.startLoad(start);
     const promise = videoEl.play();
     if (promise) promise.catch(() => showBigPlayIfNeeded());
   });
@@ -424,7 +455,7 @@ function startHls(video) {
   hls.on(Hls.Events.ERROR, (_event, data) => handleHlsError(hls, data));
 }
 
-function startMp4(video) {
+function startMp4(video, startAt = null) {
   const p = state.player;
   p.mode = 'mp4';
   p.ready = false;
@@ -436,15 +467,17 @@ function startMp4(video) {
   showSpinner('Opening MP4');
 
   const saved = getPosition(video.key);
+  const start = startAt != null ? startAt : (saved && saved.time > 1 ? saved.time : 0);
   videoEl.src = video.mp4;
   videoEl.load();
 
   videoEl.onloadedmetadata = () => {
     if (p.currentVideo?.key !== video.key) return;
-    if (saved && saved.time > 1) {
-      const target = Math.min(saved.time, Math.max(0, (videoEl.duration || 0) - 1));
+    if (start > 1) {
+      const target = Math.min(start, Math.max(0, (videoEl.duration || 0) - 1));
       try {
         videoEl.currentTime = target;
+        savePosition(video.key, target, videoEl.duration);
         p.resumeApplied = true;
       } catch {
         p.resumeApplied = false;
@@ -489,6 +522,7 @@ function destroyPlayer() {
   p.hasPlayed = false;
   p.mp4Tried = false;
   p.retries = 0;
+  p.hlsRecovery = 0;
   p.levels = [];
   p.resumeApplied = false;
   videoEl.pause();
@@ -569,17 +603,29 @@ async function prepareAndPlay(video) {
 function retryPlayback() {
   const p = state.player;
   if (!p.currentVideo) return;
+  savePlaybackPosition(p.currentVideo);
   clearError();
   setupPlayer(p.currentVideo);
 }
 
-function tryMp4Fallback() {
+function tryMp4Fallback(startAt = null) {
   const p = state.player;
   const video = p.currentVideo;
   if (!video || !video.mp4) return;
+  const time = startAt != null ? startAt : playbackResumeTime(video);
+  if (video.mp4Reliable !== true) {
+    if (p.hlsRecovery < 2) {
+      savePlaybackPosition(video);
+      startHls(video, time, true);
+    } else {
+      showError("The stream disconnected", 'Your position was saved. Tap retry to continue.', false);
+    }
+    return;
+  }
+  savePlaybackPosition(video);
   destroyHls();
   el.errorBox.classList.add('hidden');
-  startMp4(video);
+  startMp4(video, time);
 }
 
 function handleHlsError(hls, data) {
@@ -589,37 +635,29 @@ function handleHlsError(hls, data) {
     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
       try {
         hls.retry();
-      } catch {
-        
-      }
+      } catch {}
     } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
       try {
         hls.recoverMediaError();
-      } catch {
-        
-      }
+      } catch {}
     }
     return;
   }
 
-  p.retries += 1;
   const video = p.currentVideo;
-  if (video && video.mp4 && !p.mp4Tried && p.retries <= 2) {
-    p.mp4Tried = true;
-    try {
-      hls.destroy();
-    } catch {
-      
-    }
-    p.hls = null;
-    startMp4(video);
+  if (!video) return;
+  const time = savePlaybackPosition(video);
+  if (p.hlsRecovery < 2) {
+    startHls(video, time, true);
     return;
   }
-  if (video && video.mp4) {
-    showError("Can't play the HLS stream", 'The stream may be temporarily unavailable. Try the MP4 fallback.', true);
-  } else {
-    showError("Can't play this video", 'The stream may be temporarily unavailable. Check your connection and retry.', false);
+  if (video.mp4 && video.mp4Reliable === true && !p.mp4Tried) {
+    p.mp4Tried = true;
+    destroyHls();
+    startMp4(video, time);
+    return;
   }
+  showError("The stream disconnected", 'Your position was saved. Tap retry to continue.', false);
 }
 
 function onSeekInput() {
@@ -791,8 +829,6 @@ function onKeyDown(event) {
     toggleFullscreen();
   } else if (event.key === 'KeyM') {
     toggleMute();
-  } else if (event.key === 'Escape') {
-    closeModal();
   }
 }
 
@@ -1021,6 +1057,17 @@ async function prepareAndRenderWatch(key) {
     await prepareAndPlay(video);
     return;
   }
+  if (video.mp4 && video.mp4Reliable === undefined) {
+    try {
+      const fresh = await apiResolve(video.key);
+      if (fresh) {
+        upsertVideo(fresh);
+        video = fresh;
+        updateWatchMeta(video);
+        renderUpNext(video);
+      }
+    } catch {}
+  }
   hideWatchUnavailable();
   setupPlayer(video);
 }
@@ -1107,6 +1154,7 @@ function parseHash() {
 }
 
 function render() {
+  if (!appAuthed) return;
   if (state.route.name === 'home') {
     el.homeView.classList.remove('hidden');
     el.watchView.classList.add('hidden');
@@ -1130,6 +1178,7 @@ function render() {
 }
 
 function navigate() {
+  if (!appAuthed) return;
   state.route = parseHash();
   if (state.route.name === 'more') state.more.channel = state.route.channel;
   render();
@@ -1143,30 +1192,135 @@ function goMore() {
   }
 }
 
-async function refreshLibrary(manual = true) {
-  if (state.refreshInFlight) return;
-  state.refreshInFlight = true;
-  el.refreshBtn.disabled = true;
-  el.refreshBtn.classList.add('spinning');
+function showAuth() {
+  appAuthed = false;
+  currentUser = null;
+  el.appLoading.classList.add('hidden');
+  el.homeView.classList.add('hidden');
+  el.watchView.classList.add('hidden');
+  el.moreView.classList.add('hidden');
+  el.logoutBtn.classList.add('hidden');
+  el.authView.classList.remove('hidden');
+  setAuthMode('signup');
+  setTimeout(() => el.authUsername.focus(), 30);
+}
+
+function hideAuth() {
+  el.authView.classList.add('hidden');
+}
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const signup = mode === 'signup';
+  el.authTitle.textContent = signup ? 'Create your account' : 'Welcome back';
+  el.authSubtitle.textContent = signup ? 'Choose a username and password to start watching.' : 'Log in to continue watching.';
+  el.authConfirmLabel.classList.toggle('hidden', !signup);
+  el.authConfirm.classList.toggle('hidden', !signup);
+  el.authConfirm.required = signup;
+  el.authSubmit.textContent = signup ? 'Create account' : 'Log in';
+  el.authToggle.textContent = signup ? 'Log in' : 'Create account';
+  el.authError.classList.add('hidden');
+}
+
+function showAuthError(message) {
+  el.authError.textContent = message;
+  el.authError.classList.remove('hidden');
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  const signup = authMode === 'signup';
+  const username = el.authUsername.value.trim();
+  const password = el.authPassword.value;
+  const confirm = el.authConfirm.value;
+  let error = '';
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) error = 'Username must be 3-32 characters using letters, numbers, or underscores.';
+  else if (password.length < 8) error = 'Password must be at least 8 characters.';
+  else if (signup && confirm !== password) error = 'Passwords do not match.';
+  if (error) {
+    showAuthError(error);
+    return;
+  }
+  el.authSubmit.disabled = true;
   try {
-    const library = await apiRefresh();
-    applyLibrary(library, { manual });
+    const res = await fetch(signup ? '/api/auth/signup' : '/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(signup ? { username, password, confirm } : { username, password })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAuthError(data.error || 'Could not continue. Please try again.');
+      return;
+    }
+    currentUser = data.user;
+    appAuthed = true;
+    el.authError.classList.add('hidden');
+    el.authView.classList.add('hidden');
+    el.logoutBtn.classList.remove('hidden');
+    await enterApp();
   } catch {
-    showToast('Could not refresh the library.');
+    showAuthError('Could not reach the server. Check your connection and try again.');
   } finally {
-    state.refreshInFlight = false;
-    el.refreshBtn.disabled = false;
-    el.refreshBtn.classList.remove('spinning');
+    el.authSubmit.disabled = false;
   }
 }
 
+async function enterApp() {
+  try {
+    const library = await apiLibrary();
+    setLibrary(library);
+    state.lastFetch = new Date();
+    appAuthed = true;
+    el.authView.classList.add('hidden');
+    el.logoutBtn.classList.remove('hidden');
+    el.appLoading.classList.add('hidden');
+    render();
+    if (state.route.name === 'watch' && !state.videos.has(state.route.key)) {
+      try {
+        const fresh = await apiResolve(state.route.key);
+        if (fresh) upsertVideo(fresh);
+        renderWatch(state.route.key);
+      } catch {
+        showWatchUnavailable("This video isn't available.");
+      }
+    }
+    startBackgroundSync();
+  } catch {
+    showFatal('The library server could not be reached. Check your connection and try again.');
+  }
+}
+
+function startBackgroundSync() {
+  if (pollStarted) return;
+  pollStarted = true;
+  setInterval(pollLibrary, POLL_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') pollLibrary();
+  });
+  window.addEventListener('beforeunload', saveCurrentPosition);
+}
+
+async function logout() {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {}
+  currentUser = null;
+  appAuthed = false;
+  destroyPlayer();
+  showAuth();
+}
+
 async function pollLibrary() {
-  if (state.refreshInFlight) return;
+  if (pollInFlight) return;
+  pollInFlight = true;
   try {
     const library = await apiLibrary();
     applyLibrary(library, { manual: false });
   } catch {
-    
+  } finally {
+    pollInFlight = false;
   }
 }
 
@@ -1184,117 +1338,20 @@ async function init() {
   state.route = parseHash();
   if (state.route.name === 'more') state.more.channel = state.route.channel;
   try {
-    const library = await apiLibrary();
-    setLibrary(library);
-    state.lastFetch = new Date();
-    el.appLoading.classList.add('hidden');
-    render();
-    if (state.route.name === 'watch' && !state.videos.has(state.route.key)) {
-      try {
-        const fresh = await apiResolve(state.route.key);
-        if (fresh) upsertVideo(fresh);
-        renderWatch(state.route.key);
-      } catch {
-        showWatchUnavailable("This video isn't available.");
-      }
+    const me = await apiMe();
+    if (!me || !me.user) {
+      showAuth();
+      return;
     }
-    setInterval(pollLibrary, POLL_MS);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') pollLibrary();
-    });
-    window.addEventListener('beforeunload', saveCurrentPosition);
-  } catch (err) {
-    showFatal('The library server could not be reached. Make sure it is still running.');
+    currentUser = me.user;
+    await enterApp();
+  } catch {
+    showFatal('The library server could not be reached. Check your connection and try again.');
   }
 }
 
-function openServerModal() {
-  el.serverModal.classList.remove('hidden');
-  el.modalBackdrop.classList.remove('hidden');
-  document.body.classList.add('no-scroll');
-  el.serverContent.innerHTML = '<p class="muted">Loading server info…</p>';
-  Promise.all([fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()), fetch('/api/library', { cache: 'no-store' }).then((r) => r.json())])
-    .then(([status, library]) => {
-      const available = status.videos.filter((video) => video.available).length;
-      const lastChecked = status.channels
-        .map((channel) => channel.lastChecked ? new Date(channel.lastChecked).getTime() : 0)
-        .sort((a, b) => b - a)[0];
-      el.serverContent.innerHTML = `
-        <div class="server-url">
-          <svg class="icon"><use href="#i-check"/></svg>
-          <span id="serverUrlText">${escapeHtml(location.origin)}</span>
-          <button class="btn small ghost" id="copyUrl" type="button">Copy</button>
-        </div>
-        ${status.primaryLanUrl && status.primaryLanUrl !== location.origin ? `<div class="server-url" style="margin-top:8px">
-          <svg class="icon"><use href="#i-server"/></svg>
-          <span>${escapeHtml(status.primaryLanUrl)}</span>
-          <button class="btn small ghost" id="copyLanUrl" type="button">Copy</button>
-        </div>` : ''}
-        <div class="server-stats">
-          <div class="stat"><strong>${available}</strong><span>playable</span></div>
-          <div class="stat"><strong>${status.channels.length}</strong><span>creators</span></div>
-          <div class="stat"><strong>${status.onlineClients}</strong><span>clients</span></div>
-          <div class="stat"><strong>${status.activeStreams}</strong><span>streams</span></div>
-          <div class="stat"><strong>${Math.round(status.uptimeSec / 60)}m</strong><span>uptime</span></div>
-          <div class="stat"><strong>${status.totals.errors}</strong><span>errors</span></div>
-        </div>
-        <div class="server-channels">
-          ${status.channels.map((channel) => `<div class="server-channel">
-            <span class="badge">${escapeHtml(channelInitials(channel.name))}</span>
-            <span class="grow">
-              <div>${escapeHtml(channel.name)}</div>
-              <div class="muted">${channel.videoCount} playable · ${formatRelative(channel.lastChecked ? new Date(channel.lastChecked) : null)}</div>
-            </span>
-            <a class="btn small ghost" href="#/more?channel=${encodeURIComponent(channel.id)}">Open</a>
-          </div>`).join('')}
-        </div>
-        <div class="modal-actions">
-          <button class="btn primary" id="modalRefresh" type="button">Refresh library</button>
-          <button class="btn ghost" id="modalClose" type="button">Close</button>
-        </div>
-        <p class="hint">Last creator check: ${lastChecked ? formatRelative(new Date(lastChecked)) : 'not yet'}. Keep the server running on its device; other devices on the same Wi-Fi can open this page. If this browser is on another device, use the LAN URL shown above.</p>
-      `;
-      const copy = async (text, button) => {
-        try {
-          await navigator.clipboard.writeText(text);
-          showToast('Copied to clipboard');
-        } catch {
-          showToast('Copy failed');
-        }
-      };
-      const copyUrl = document.getElementById('copyUrl');
-      if (copyUrl) copyUrl.addEventListener('click', () => copy(location.origin, copyUrl));
-      const copyLanUrl = document.getElementById('copyLanUrl');
-      if (copyLanUrl) copyLanUrl.addEventListener('click', () => copy(status.primaryLanUrl, copyLanUrl));
-      const modalRefresh = document.getElementById('modalRefresh');
-      if (modalRefresh) {
-        modalRefresh.addEventListener('click', async () => {
-          modalRefresh.disabled = true;
-          await refreshLibrary(true);
-          openServerModal();
-        });
-      }
-      const modalClose = document.getElementById('modalClose');
-      if (modalClose) modalClose.addEventListener('click', closeModal);
-      el.serverContent.querySelectorAll('a[href^="#/more"]').forEach((link) => link.addEventListener('click', closeModal));
-    })
-    .catch(() => {
-      el.serverContent.innerHTML = '<p class="muted">Could not load server information.</p>';
-    });
-}
-
-function closeModal() {
-  el.serverModal.classList.add('hidden');
-  el.modalBackdrop.classList.add('hidden');
-  document.body.classList.remove('no-scroll');
-}
-
 function bindEvents() {
-  el.refreshBtn.addEventListener('click', () => refreshLibrary(true));
-  el.serverBtn.addEventListener('click', openServerModal);
   el.searchBtn.addEventListener('click', goMore);
-  el.closeModal.addEventListener('click', closeModal);
-  el.modalBackdrop.addEventListener('click', closeModal);
   el.backBtn.addEventListener('click', () => {
     window.location.hash = '#/';
   });
@@ -1321,10 +1378,9 @@ function bindEvents() {
     if (promise) promise.catch(() => showBigPlayIfNeeded());
   });
   el.restartBtn.addEventListener('click', restartFromStart);
-  el.moreRefreshBtn.addEventListener('click', () => refreshLibrary(true));
-  el.hero.addEventListener('click', (event) => {
-    if (event.target.closest('[data-refresh]')) refreshLibrary(true);
-  });
+  el.authForm.addEventListener('submit', handleAuthSubmit);
+  el.authToggle.addEventListener('click', () => setAuthMode(authMode === 'signup' ? 'login' : 'signup'));
+  el.logoutBtn.addEventListener('click', logout);
 
   el.searchInput.addEventListener('input', () => {
     state.more.query = el.searchInput.value;
