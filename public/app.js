@@ -76,12 +76,14 @@ const el = {
   qualitySelect: document.getElementById('qualitySelect'),
   speedSelect: document.getElementById('speedSelect'),
   mp4Btn: document.getElementById('mp4Btn'),
+  upNextBtn: document.getElementById('upNextBtn'),
   fullscreenBtn: document.getElementById('fullscreenBtn'),
   fullscreenUse: document.getElementById('fullscreenUse'),
   bigPlay: document.getElementById('bigPlay')
 };
 
 const videoEl = el.video;
+let upNextKey = null;
 
 function readPositions() {
   try {
@@ -965,9 +967,13 @@ function renderUpNext(current) {
         .slice(0, 10);
   el.upNextChannel.textContent = current.channelName || '';
   if (!list.length) {
+    upNextKey = null;
+    el.upNextBtn.classList.add('hidden');
     el.upNextList.innerHTML = '<p class="muted">No other videos yet.</p>';
     return;
   }
+  upNextKey = list[0].key;
+  el.upNextBtn.classList.remove('hidden');
   el.upNextList.innerHTML = list
     .map((video) => `<a class="up-next-card" href="#/watch/${encodeURIComponent(video.key)}">
       <img src="/thumb/${encodeURIComponent(video.key)}" alt="" loading="lazy" decoding="async">
@@ -987,6 +993,8 @@ function updateWatchMeta(video) {
 }
 
 function showWatchUnavailable(message) {
+  upNextKey = null;
+  el.upNextBtn.classList.add('hidden');
   el.watchLayout.classList.add('hidden');
   el.watchUnavailable.classList.remove('hidden');
   el.unavailableText.textContent = message || "This post doesn't contain a playable video.";
@@ -1302,6 +1310,9 @@ function bindEvents() {
   el.qualitySelect.addEventListener('change', onQualityChange);
   el.speedSelect.addEventListener('change', onSpeedChange);
   el.mp4Btn.addEventListener('click', tryMp4Fallback);
+  el.upNextBtn.addEventListener('click', () => {
+    if (upNextKey) window.location.hash = `#/watch/${encodeURIComponent(upNextKey)}`;
+  });
   el.fullscreenBtn.addEventListener('click', toggleFullscreen);
   el.retryBtn.addEventListener('click', retryPlayback);
   el.errorMp4Btn.addEventListener('click', tryMp4Fallback);
