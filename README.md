@@ -81,8 +81,8 @@ The runtime cache is `data/library.json` (gitignored). Delete it to rebuild from
 - **Continue watching**: positions are stored per browser/device. The watch page resumes and offers **Start over**.
 - **More**: search titles/channels/filenames and filter by creator. Use **Refresh library** to force a creator/link refresh.
 - **Server** button: shows the current URL, LAN URL, counts, clients/streams, uptime, errors, and creators. It can refresh the library and copy URLs.
-- **Playback**: HLS is used when available; MP4 is the fallback. The controls include play/pause, seek, time, quality, speed, MP4 fallback, and fullscreen. If autoplay is blocked by the browser/OS, tap the center play button or the control bar.
-- **Resume**: the app saves the position periodically and on pause/backgrounding. Positions are local to the browser/app installing the web app; clearing site data resets them.
+- **Playback**: HLS is used when available; MP4 is the fallback. The toolbar sits below the video and includes play/pause, ±10-second skip, seek/time, quality, speed, MP4 fallback, and fullscreen. Positions are saved immediately on seek/skip and every 2 seconds while playing. If autoplay is blocked by the browser/OS, tap the center play button or the control bar.
+- **Resume**: the app saves the position immediately on seek/skip and every 2 seconds while playing, plus on pause/backgrounding. Positions are local to the browser/app installing the web app; clearing site data resets them.
 
 ### Performance notes
 

@@ -97,29 +97,39 @@
               </div>
 
               <div id="controls" class="controls">
-                <button id="playBtn" class="ctrl-btn" type="button" aria-label="Play">
-                  <svg class="icon"><use id="playUse" href="#i-play"/></svg>
-                </button>
-                <button id="muteBtn" class="ctrl-btn" type="button" aria-label="Mute">
-                  <svg class="icon"><use id="muteUse" href="#i-volume"/></svg>
-                </button>
-                <span id="currentTime" class="time">0:00</span>
-                <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
-                <span id="duration" class="time">0:00</span>
-                <select id="qualitySelect" class="select" aria-label="Video quality"></select>
-                <select id="speedSelect" class="select" aria-label="Playback speed">
-                  <option value="1">1x</option>
-                  <option value="1.25">1.25x</option>
-                  <option value="1.5">1.5x</option>
-                  <option value="1.75">1.75x</option>
-                  <option value="2">2x</option>
-                </select>
-                <button id="mp4Btn" class="ctrl-btn hidden" type="button" title="Try MP4 fallback" aria-label="Try MP4 fallback">
-                  <svg class="icon"><use href="#i-file"/></svg>
-                </button>
-                <button id="fullscreenBtn" class="ctrl-btn" type="button" title="Fullscreen" aria-label="Fullscreen">
-                  <svg class="icon"><use id="fullscreenUse" href="#i-fullscreen"/></svg>
-                </button>
+                <div class="controls-row">
+                  <div class="transport" role="group" aria-label="Playback">
+                    <button id="playBtn" class="ctrl-btn" type="button" aria-label="Play">
+                      <svg class="icon"><use id="playUse" href="#i-play"/></svg>
+                    </button>
+                    <button id="skipBackBtn" class="ctrl-btn skip" type="button" aria-label="Back 10 seconds" title="Back 10 seconds">-10</button>
+                    <button id="skipFwdBtn" class="ctrl-btn skip" type="button" aria-label="Forward 10 seconds" title="Forward 10 seconds">+10</button>
+                    <button id="muteBtn" class="ctrl-btn" type="button" aria-label="Mute">
+                      <svg class="icon"><use id="muteUse" href="#i-volume"/></svg>
+                    </button>
+                  </div>
+                  <div class="timeline" role="group" aria-label="Seek">
+                    <span id="currentTime" class="time">0:00</span>
+                    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+                    <span id="duration" class="time">0:00</span>
+                  </div>
+                  <div class="actions" role="group" aria-label="Playback options">
+                    <select id="qualitySelect" class="select" aria-label="Video quality"></select>
+                    <select id="speedSelect" class="select" aria-label="Playback speed">
+                      <option value="1">1x</option>
+                      <option value="1.25">1.25x</option>
+                      <option value="1.5">1.5x</option>
+                      <option value="1.75">1.75x</option>
+                      <option value="2">2x</option>
+                    </select>
+                    <button id="mp4Btn" class="ctrl-btn hidden" type="button" title="Try MP4 fallback" aria-label="Try MP4 fallback">
+                      <svg class="icon"><use href="#i-file"/></svg>
+                    </button>
+                    <button id="fullscreenBtn" class="ctrl-btn" type="button" title="Fullscreen" aria-label="Fullscreen">
+                      <svg class="icon"><use id="fullscreenUse" href="#i-fullscreen"/></svg>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 

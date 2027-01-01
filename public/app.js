@@ -68,6 +68,8 @@ const el = {
   playUse: document.getElementById('playUse'),
   muteBtn: document.getElementById('muteBtn'),
   muteUse: document.getElementById('muteUse'),
+  skipBackBtn: document.getElementById('skipBackBtn'),
+  skipFwdBtn: document.getElementById('skipFwdBtn'),
   seek: document.getElementById('seek'),
   currentTime: document.getElementById('currentTime'),
   duration: document.getElementById('duration'),
@@ -667,7 +669,7 @@ function onPlay() {
   p.saveTimer = setInterval(() => {
     if (videoEl.paused) return;
     saveCurrentPosition();
-  }, 5000);
+  }, 2000);
 }
 
 function onPause() {
@@ -753,6 +755,24 @@ function onSpeedChange() {
   videoEl.playbackRate = Number(el.speedSelect.value);
 }
 
+function skipBy(seconds) {
+  const p = state.player;
+  if (!p.currentVideo || !p.ready) return;
+  const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+  if (duration <= 0) return;
+  const target = Math.min(duration, Math.max(0, videoEl.currentTime + seconds));
+  try {
+    videoEl.currentTime = target;
+  } catch {
+    return;
+  }
+  savePosition(p.currentVideo.key, target, duration);
+  p.seeking = false;
+  updateControlsState();
+  showControls();
+  startIdleTimer();
+}
+
 function onKeyDown(event) {
   const tag = document.activeElement ? document.activeElement.tagName : '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
@@ -761,10 +781,10 @@ function onKeyDown(event) {
     togglePlay();
   } else if (event.key === 'ArrowRight') {
     event.preventDefault();
-    videoEl.currentTime = Math.min((Number.isFinite(videoEl.duration) ? videoEl.duration : 0), videoEl.currentTime + 5);
+    skipBy(10);
   } else if (event.key === 'ArrowLeft') {
     event.preventDefault();
-    videoEl.currentTime = Math.max(0, videoEl.currentTime - 5);
+    skipBy(-10);
   } else if (event.key === 'KeyF') {
     toggleFullscreen();
   } else if (event.key === 'KeyM') {
@@ -1275,6 +1295,8 @@ function bindEvents() {
   });
   el.playBtn.addEventListener('click', togglePlay);
   el.muteBtn.addEventListener('click', toggleMute);
+  el.skipBackBtn.addEventListener('click', () => skipBy(-10));
+  el.skipFwdBtn.addEventListener('click', () => skipBy(10));
   el.seek.addEventListener('input', onSeekInput);
   el.seek.addEventListener('change', onSeekChange);
   el.qualitySelect.addEventListener('change', onQualityChange);
@@ -1315,6 +1337,14 @@ function bindEvents() {
   el.playerWrap.addEventListener('touchstart', showControls, { passive: true });
   el.playerWrap.addEventListener('pointerdown', showControls);
   el.video.addEventListener('timeupdate', updateControlsState);
+  el.video.addEventListener('seeked', () => {
+    const p = state.player;
+    p.seeking = false;
+    if (p.currentVideo) {
+      savePosition(p.currentVideo.key, videoEl.currentTime, Number.isFinite(videoEl.duration) ? videoEl.duration : 0);
+    }
+    updateControlsState();
+  });
   el.video.addEventListener('loadedmetadata', onLoadedMetadata);
   el.video.addEventListener('play', onPlay);
   el.video.addEventListener('pause', onPause);
