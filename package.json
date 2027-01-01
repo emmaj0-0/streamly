@@ -1,0 +1,20 @@
+{
+  "name": "streamly",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Ad-free local network HLS streaming proxy and auto-refreshing creator library",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js run",
+    "bg": "node server.js start",
+    "stop": "node server.js stop",
+    "restart": "node server.js restart",
+    "status": "node server.js status",
+    "clients": "node server.js clients",
+    "logs": "node server.js logs 80",
+    "lan": "node server.js lan"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=LAN Video Streamer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/lan-video-stream
+ExecStart=/usr/bin/node server.js run
+Restart=always
+RestartSec=3
+# Optional: set the URL clients should use (host LAN IP or public URL).
+Environment=PUBLIC_URL=http://192.168.0.113:8080
+
+[Install]
+WantedBy=multi-user.target

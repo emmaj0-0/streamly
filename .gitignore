@@ -1,0 +1,10 @@
+node_modules/
+run/
+logs/
+data/
+*.log
+.DS_Store
+android/out/
+android/release.keystore
+*.keystore
+*.idsig
