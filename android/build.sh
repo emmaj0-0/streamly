@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-VERSION="1.1.0"
+VERSION="1.1.1"
 SDK="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"
 BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-$SDK/build-tools/36.0.0}"
 PLATFORM="${ANDROID_COMPILE_SDK:-$SDK/platforms/android-36}"
@@ -43,7 +43,8 @@ mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/apk" "$OUT/gen"
 
 javac --release 8 -classpath "$ANDROID_JAR" -d "$OUT/classes" \
   "$JAVA" "$(find "$OUT/gen" -name 'R.java' -print -quit)"
-bash "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/classes/com/streamly/app/MainActivity.class"
+mapfile -t CLASS_FILES < <(find "$OUT/classes" -name '*.class')
+bash "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --output "$OUT/dex" "${CLASS_FILES[@]}"
 zip -j -q "$OUT/apk/base.apk" "$OUT/dex/classes.dex"
 zipalign -f -p 4 "$OUT/apk/base.apk" "$OUT/apk/streamly-unsigned.apk"
 

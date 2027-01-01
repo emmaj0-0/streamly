@@ -112,7 +112,7 @@ cd android
 bash build.sh
 ```
 
-Output: `android/out/apk/streamly-1.1.0.apk`, signed.
+Output: `android/out/apk/streamly-1.1.1.apk`, signed.
 
 The build creates `android/release.keystore` if it does not exist (default password `streamly`). Back it up or supply your own:
 
